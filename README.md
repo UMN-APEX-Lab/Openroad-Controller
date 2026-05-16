@@ -49,8 +49,8 @@ written to `logs/openroad_main_log.txt`.
 | Python 3.10+ | uses `X \| Y` typing and dataclasses |
 | `iverilog` | Icarus Verilog, on `PATH` (`sudo apt-get install iverilog`) |
 | OpenROAD-flow-scripts | a working checkout with `env.sh` |
-| OpenAI API key | only when `LLM_MODEL=openai` (the default) |
-| `ollama` server | only when using a local model |
+| OpenAI API key **or** a vLLM server | one LLM backend is required (see below) |
+| `ollama` server | only when using a local Ollama model |
 
 The controller checks **all** of these before doing any work and prints a
 single report listing everything that is missing, so you can fix it in one
@@ -58,17 +58,48 @@ pass instead of discovering problems one at a time.
 
 ---
 
+## LLM backend (OpenAI **or** vLLM)
+
+vLLM serves an OpenAI-compatible API, so the controller uses the same client
+for both. The switch is a single line in `.env`:
+
+- **`VLLM_BASE_URL` empty / unset → OpenAI** (uses `API_KEY`).
+- **`VLLM_BASE_URL` set → vLLM** (OpenAI's `API_KEY` is *not* required).
+
+```bash
+# Use OpenAI (default): leave VLLM_BASE_URL empty
+API_KEY=sk-...
+
+# Use vLLM instead: just point it at your server
+VLLM_BASE_URL=http://localhost:8000/v1
+VLLM_MODEL=meta-llama/Llama-3.1-8B-Instruct
+# VLLM_API_KEY=...   # only if the server was started with --api-key
+```
+
+Validation enforces this: with no vLLM endpoint and no `API_KEY` you get a
+clear "neither backend usable" message; with `VLLM_BASE_URL` set but
+`VLLM_MODEL` empty it tells you to set the served model name. The startup
+summary prints which backend a run will actually use.
+
+(An explicit `LLM_MODEL` other than `openai` still routes to a local Ollama
+model, unchanged.)
+
+---
+
 ## Configuration
 
 All settings are environment variables (read from the shell or a `.env`
-file). None are required except a key when using OpenAI.
+file). The only hard requirement is one usable LLM backend.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `TASK` | `kiwih_tt_top` | design name; also the `src/<TASK>` folder name |
 | `TECHNOLOGY` | `sky130hd` | OpenROAD platform |
-| `LLM_MODEL` | `openai` | `openai`, or an Ollama model name (e.g. `llama3.3`) |
-| `API_KEY` | – | OpenAI API key (required when `LLM_MODEL=openai`) |
+| `LLM_MODEL` | `openai` | `openai` (→ vLLM/OpenAI), or an Ollama model name |
+| `VLLM_BASE_URL` | – | vLLM OpenAI-compatible URL; **empty ⇒ use OpenAI** |
+| `VLLM_MODEL` | – | model served by vLLM (required when `VLLM_BASE_URL` set) |
+| `VLLM_API_KEY` | `EMPTY` | token, only if vLLM started with `--api-key` |
+| `API_KEY` | – | OpenAI API key (used only when no `VLLM_BASE_URL`) |
 | `ORFS_ROOT` | `../OpenROAD-flow-scripts` | path to OpenROAD-flow-scripts |
 | `SRC_DIR` | `src` | directory containing `<TASK>/*.v` |
 | `LOG_DIR` | `logs` | where the controller log is written |
@@ -91,7 +122,7 @@ is the same; it is just organised and hardened.
 | `logging_setup.py` | Console + file logging with severity levels (replaces the old `logger()`). |
 | `generators.py` | LLM generation of `config.mk` / `constraint.sdc` and robust markdown extraction. |
 | `flow.py` | `iverilog` compile-check, source staging, the OpenROAD run + retry/`debugger`. |
-| `gen.py` | LLM backend (`llm_call`) — OpenAI or local Ollama. |
+| `gen.py` | LLM backend (`llm_call`) — vLLM, OpenAI, or local Ollama. |
 | `config/` | Prompt templates: `configurations.txt`, `rules.txt`, `example.txt`, `constraint_example.txt`. |
 | `src/<TASK>/` | **You provide this** — the Verilog for the design (git-ignored). |
 | `logs/` | Run logs (git-ignored). |
@@ -132,6 +163,9 @@ Functional behaviour is preserved; the changes target **reliability** and
   required Python 3.12 was removed.
 - **Cleaned imports** (dropped unused `re`, `time`, `uvicorn`, etc.) and
   wrapped every LLM/network/file call so failures say *what* went wrong.
+- **vLLM support.** Any OpenAI-compatible vLLM server can be used by setting
+  `VLLM_BASE_URL`; leaving it empty transparently falls back to OpenAI. No new
+  dependency (the OpenAI SDK is reused with a custom `base_url`).
 
 ---
 
@@ -140,7 +174,10 @@ Functional behaviour is preserved; the changes target **reliability** and
 | Symptom | Likely cause / fix |
 |---|---|
 | `[FATAL] Cannot start: ...` | Read the bullet list — each line is an actionable fix. |
-| `OpenAI API key not found` | Set `API_KEY` in `.env` or the environment. |
+| `OpenAI API key not found` | Set `API_KEY`, or set `VLLM_BASE_URL` to use vLLM instead. |
+| `neither LLM backend is usable` | No `VLLM_BASE_URL` and no `API_KEY` — provide one. |
+| `VLLM_BASE_URL is set but VLLM_MODEL is empty` | Set `VLLM_MODEL` to the model name your vLLM server serves. |
+| `vLLM request failed at <url>` | Server unreachable / wrong URL / model not served — check the vLLM server. |
 | `RTL failed to compile with iverilog` | Fix your Verilog in `src/<TASK>/`; the controller does not edit RTL. |
 | `ORFS_ROOT does not exist` | Set `ORFS_ROOT` to your OpenROAD-flow-scripts path. |
 | OpenROAD fails 3× | See `logs/openroad_main_log.txt` and OpenROAD's own logs under `$ORFS_ROOT/flow/logs`. |

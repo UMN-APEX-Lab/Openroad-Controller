@@ -62,6 +62,8 @@ class Settings:
     src_dir: str
     log_dir: str
     config_dir: str
+    vllm_base_url: str  # empty string => use OpenAI
+    vllm_model: str     # required only when vllm_base_url is set
 
     # --- Derived OpenROAD-flow-scripts paths -----------------------------
     @property
@@ -109,7 +111,16 @@ class Settings:
             src_dir=_abs(os.getenv("SRC_DIR", "src")),
             log_dir=_abs(os.getenv("LOG_DIR", "logs")),
             config_dir=_abs(os.getenv("CONFIG_DIR", "config")),
+            vllm_base_url=(os.getenv("VLLM_BASE_URL") or "").strip(),
+            vllm_model=(os.getenv("VLLM_MODEL") or "").strip(),
         )
+
+    @property
+    def backend(self) -> str:
+        """Which LLM backend a default ('openai') run will actually use."""
+        if self.llm_model != "openai":
+            return f"ollama:{self.llm_model}"
+        return "vllm" if self.vllm_base_url else "openai"
 
     def validate(self) -> None:
         """Check every prerequisite and raise once with all problems found."""
@@ -153,11 +164,23 @@ class Settings:
                         f"Missing prompt template: {self.template(name)}"
                     )
 
-        if self.llm_model == "openai" and not os.getenv("API_KEY"):
-            problems.append(
-                "LLM_MODEL is 'openai' but API_KEY is not set "
-                "(env var or .env file)."
-            )
+        if self.llm_model == "openai":
+            if self.vllm_base_url:
+                # vLLM path: an endpoint is configured, so OpenAI's API_KEY is
+                # not needed -- but vLLM needs an explicit served model name.
+                if not self.vllm_model:
+                    problems.append(
+                        "VLLM_BASE_URL is set but VLLM_MODEL is empty. Set "
+                        "VLLM_MODEL to the model your vLLM server serves "
+                        "(e.g. meta-llama/Llama-3.1-8B-Instruct)."
+                    )
+            elif not os.getenv("API_KEY"):
+                problems.append(
+                    "No vLLM endpoint configured (VLLM_BASE_URL is empty) and "
+                    "API_KEY is not set, so neither LLM backend is usable. "
+                    "Either set API_KEY for OpenAI or set VLLM_BASE_URL "
+                    "(+ VLLM_MODEL) to point at a vLLM server."
+                )
 
         if problems:
             raise ConfigurationError(
@@ -166,9 +189,12 @@ class Settings:
             )
 
     def summary(self) -> str:
+        backend = self.backend
+        if backend == "vllm":
+            backend += f" ({self.vllm_base_url}, model={self.vllm_model})"
         return (
             f"task={self.task}  technology={self.technology}  "
-            f"llm_model={self.llm_model}\n"
+            f"llm_backend={backend}\n"
             f"  ORFS_ROOT  : {self.orfs_root}\n"
             f"  SRC_DIR    : {self.task_src_dir}\n"
             f"  CONFIG_DIR : {self.config_dir}\n"
