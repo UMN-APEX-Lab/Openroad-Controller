@@ -1,0 +1,2 @@
+There are rule of using the variables, for example CORE_UTILIZATION can't be used with CORE_AREA and DIE_AREA.
+The core_utilization is a openroad function that automatically control the areas.

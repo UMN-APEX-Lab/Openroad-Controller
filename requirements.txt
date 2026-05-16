@@ -1,0 +1,9 @@
+# Core
+openai>=1.0.0
+python-dotenv>=1.0.0
+
+# Optional, but recommended:
+#   termcolor -> coloured console log levels (falls back gracefully if absent)
+#   ollama    -> only needed when LLM_MODEL is a local model, not 'openai'
+termcolor>=2.0.0
+ollama>=0.3.0
